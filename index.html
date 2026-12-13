@@ -1,0 +1,512 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mini Chess 6x6</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #59885e;
+  font-family: Arial, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  color: white;
+}
+.game {
+  width: 100%;
+  max-width: 540px;
+  text-align: center;
+}
+h1 { margin: 0 0 8px; letter-spacing: 2px; }
+.subtitle { margin-bottom: 18px; opacity: .85; }
+.status {
+  background: #315c38;
+  padding: 13px;
+  border-radius: 10px;
+  margin-bottom: 15px;
+  font-weight: bold;
+}
+.board {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  border: 4px solid #222;
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+.square {
+  aspect-ratio: 1;
+  border: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  font-size: clamp(27px, 8vw, 65px);
+  line-height: 1;
+  user-select: none;
+}
+.light { background: #fff; }
+.dark { background: #050505; }
+.blue-piece {
+  color: #087ee8;
+  text-shadow: 0 0 3px #00bfff, 1px 2px 2px #001d65;
+}
+.red-piece {
+  color: #e64b43;
+  text-shadow: 0 0 3px #ffb900, 1px 2px 2px #7b160e;
+}
+.selected {
+  box-shadow: inset 0 0 0 5px #ffe600;
+}
+.target::after {
+  content: "";
+  width: 25%;
+  height: 25%;
+  border-radius: 50%;
+  background: #23c76a;
+  opacity: .8;
+  position: absolute;
+}
+.capture::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 5px solid #23c76a;
+  border-radius: 50%;
+}
+.controls {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+button.control {
+  flex: 1;
+  padding: 13px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: #f3d34a;
+  color: #222;
+  font-weight: bold;
+  cursor: pointer;
+}
+button.control:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.info {
+  margin-top: 15px;
+  background: #315c38;
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+.history {
+  margin-top: 12px;
+  background: #315c38;
+  border-radius: 9px;
+  padding: 12px;
+  text-align: left;
+  max-height: 110px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.history h3 { margin: 0 0 8px; }
+</style>
+</head>
+
+<body>
+<div class="game">
+  <h1>♟ MINI CHESS ♟</h1>
+  <div class="subtitle">Strategi Cerdas • Permainan 6 × 6</div>
+
+  <div class="status" id="status">Giliran Biru</div>
+  <div class="board" id="board"></div>
+
+  <div class="controls">
+    <button class="control" onclick="undo()">↶ UNDO</button>
+    <button class="control" onclick="restart()">⟳ RESTART</button>
+  </div>
+
+  <div class="info" id="info">
+    Pilih salah satu bidak, kemudian pilih kotak tujuan berwarna hijau.
+  </div>
+
+  <div class="history">
+    <h3>Riwayat Langkah</h3>
+    <div id="history">Belum ada langkah.</div>
+  </div>
+</div>
+
+<script>
+const symbols = {
+  K:"♔", Q:"♕", R:"♜", B:"♝", P:"♟"
+};
+
+const initial = () => {
+  let b = Array(36).fill(null);
+
+  // Baris pertama: Biru
+  ["R","B","K","Q","B","R"].forEach((p,c) =>
+    b[c] = {c:"blue",t:p}
+  );
+
+  // Baris kedua: Pion Biru
+  for(let c=0;c<6;c++)
+    b[6+c] = {c:"blue",t:"P"};
+
+  // Baris kelima: Pion Merah
+  for(let c=0;c<6;c++)
+    b[24+c] = {c:"red",t:"P"};
+
+  // Baris keenam: Merah
+  ["R","B","Q","K","B","R"].forEach((p,c) =>
+    b[30+c] = {c:"red",t:p}
+  );
+
+  return b;
+};
+
+let board = initial();
+let turn = "blue";
+let selected = null;
+let moves = [];
+let history = [];
+let records = [];
+let finished = false;
+
+const dirs = {
+  R:[[1,0],[-1,0],[0,1],[0,-1]],
+  B:[[1,1],[1,-1],[-1,1],[-1,-1]],
+  Q:[[1,0],[-1,0],[0,1],[0,-1],
+     [1,1],[1,-1],[-1,1],[-1,-1]],
+  K:[[1,0],[-1,0],[0,1],[0,-1],
+     [1,1],[1,-1],[-1,1],[-1,-1]]
+};
+
+function inside(r,c) {
+  return r>=0 && r<6 && c>=0 && c<6;
+}
+
+function copy(b) {
+  return b.map(p => p ? {...p} : null);
+}
+
+function index(r,c) {
+  return r*6+c;
+}
+
+function findKing(b,color) {
+  return b.findIndex(p => p && p.c===color && p.t==="K");
+}
+
+// Memeriksa apakah sebuah kotak diserang lawan
+function attacked(b,r,c,color) {
+  for(let i=0;i<36;i++) {
+    const p=b[i];
+    if(!p || p.c===color) continue;
+
+    const pr=Math.floor(i/6);
+    const pc=i%6;
+    const dr=r-pr;
+    const dc=c-pc;
+
+    if(p.t==="P") {
+      const direction=p.c==="blue"?1:-1;
+      if(dr===direction && Math.abs(dc)===1) return true;
+    }
+
+    if(p.t==="K") {
+      if(Math.max(Math.abs(dr),Math.abs(dc))===1)
+        return true;
+    }
+
+    if(["R","B","Q"].includes(p.t)) {
+      const diagonal=Math.abs(dr)===Math.abs(dc) && dr!==0;
+      const straight=(dr===0)!==(dc===0);
+
+      if(p.t==="R" && !straight) continue;
+      if(p.t==="B" && !diagonal) continue;
+      if(p.t==="Q" && !straight && !diagonal) continue;
+
+      const sr=Math.sign(dr);
+      const sc=Math.sign(dc);
+      let rr=pr+sr, cc=pc+sc;
+      let blocked=false;
+
+      while(rr!==r || cc!==c) {
+        if(b[index(rr,cc)]) {
+          blocked=true;
+          break;
+        }
+        rr+=sr;
+        cc+=sc;
+      }
+      if(!blocked) return true;
+    }
+  }
+  return false;
+}
+
+function inCheck(b,color) {
+  const k=findKing(b,color);
+  if(k<0) return true;
+  return attacked(b,Math.floor(k/6),k%6,color);
+}
+
+// Menghasilkan semua langkah yang mungkin
+function pseudo(b,from) {
+  const p=b[from];
+  if(!p) return [];
+
+  const r=Math.floor(from/6);
+  const c=from%6;
+  const result=[];
+
+  function add(rr,cc) {
+    if(!inside(rr,cc)) return false;
+    const target=b[index(rr,cc)];
+
+    if(target && target.c===p.c) return false;
+    if(target && target.t==="K") return false;
+
+    result.push(index(rr,cc));
+    return !target;
+  }
+
+  if(p.t==="P") {
+    const d=p.c==="blue"?1:-1;
+    const rr=r+d;
+
+    // Pion hanya maju satu kotak
+    if(inside(rr,c) && !b[index(rr,c)])
+      result.push(index(rr,c));
+
+    // Menangkap secara diagonal
+    for(const dc of [-1,1]) {
+      const cc=c+dc;
+      if(inside(rr,cc)) {
+        const target=b[index(rr,cc)];
+        if(target && target.c!==p.c && target.t!=="K")
+          result.push(index(rr,cc));
+      }
+    }
+  }
+  else if(p.t==="K") {
+    for(const [dr,dc] of dirs.K)
+      add(r+dr,c+dc);
+  }
+  else {
+    for(const [dr,dc] of dirs[p.t]) {
+      let rr=r+dr,cc=c+dc;
+      while(add(rr,cc)) {
+        rr+=dr;
+        cc+=dc;
+      }
+    }
+  }
+  return result;
+}
+
+// Validasi langkah agar raja tidak terkena skak
+function legal(b,from,to) {
+  const next=copy(b);
+  const p=next[from];
+  if(!p) return false;
+
+  next[to]=p;
+  next[from]=null;
+
+  if(p.t==="P" &&
+     ((p.c==="blue" && Math.floor(to/6)===5) ||
+      (p.c==="red" && Math.floor(to/6)===0))) {
+    next[to]={c:p.c,t:"Q"};
+  }
+
+  return !inCheck(next,p.c);
+}
+
+function legalMoves(b,color) {
+  const result=[];
+  for(let i=0;i<36;i++) {
+    if(!b[i] || b[i].c!==color) continue;
+    for(const to of pseudo(b,i)) {
+      if(legal(b,i,to)) result.push([i,to]);
+    }
+  }
+  return result;
+}
+
+function render() {
+  const el=document.getElementById("board");
+  el.innerHTML="";
+
+  for(let i=0;i<36;i++) {
+    const r=Math.floor(i/6), c=i%6;
+    const p=board[i];
+    const sq=document.createElement("button");
+
+    sq.className="square "+((r+c)%2===0?"light":"dark");
+
+    if(selected===i) sq.classList.add("selected");
+
+    if(moves.includes(i))
+      sq.classList.add(p?"capture":"target");
+
+    if(p) {
+      sq.textContent=symbols[p.t];
+      sq.classList.add(p.c==="blue"?"blue-piece":"red-piece");
+      sq.setAttribute("aria-label",p.c+" "+p.t);
+    }
+
+    sq.onclick=()=>clickSquare(i);
+    el.appendChild(sq);
+  }
+
+  document.getElementById("status").textContent=
+    finished ? "PERMAINAN SELESAI" :
+    "Giliran "+(turn==="blue"?"BIRU 🔵":"MERAH 🔴");
+
+  document.getElementById("history").innerHTML=
+    records.length ? records.map((x,i)=>
+      `<div>${i+1}. ${x}</div>`
+    ).join("") : "Belum ada langkah.";
+
+  updateStatus();
+}
+
+function clickSquare(i) {
+  if(finished) return;
+
+  const p=board[i];
+
+  if(selected!==null && moves.includes(i)) {
+    makeMove(selected,i);
+    return;
+  }
+
+  if(p && p.c===turn) {
+    selected=i;
+    moves=pseudo(board,i).filter(to=>legal(board,i,to));
+    document.getElementById("info").textContent=
+      "Pilih kotak tujuan yang ditandai hijau.";
+  } else {
+    selected=null;
+    moves=[];
+    document.getElementById("info").textContent=
+      "Pilih bidak milik pemain yang sedang mendapat giliran.";
+  }
+
+  render();
+}
+
+function makeMove(from,to) {
+  history.push({
+    board:copy(board),
+    turn,
+    records:records.slice()
+  });
+
+  const p=board[from];
+  const captured=board[to];
+
+  const a="ABCDEF"[from%6]+(Math.floor(from/6)+1);
+  const z="ABCDEF"[to%6]+(Math.floor(to/6)+1);
+
+  board[to]=p;
+  board[from]=null;
+
+  let promotion="";
+  if(p.t==="P" &&
+    ((p.c==="blue" && Math.floor(to/6)===5) ||
+     (p.c==="red" && Math.floor(to/6)===0))) {
+    board[to]={c:p.c,t:"Q"};
+    promotion=" = Ratu";
+  }
+
+  records.push(
+    (turn==="blue"?"Biru":"Merah")+": "+a+" → "+z+
+    (captured?" (memakan "+captured.t+")":"")+promotion
+  );
+
+  turn=turn==="blue"?"red":"blue";
+  selected=null;
+  moves=[];
+
+  checkGame();
+  render();
+}
+
+function checkGame() {
+  const available=legalMoves(board,turn);
+  const check=inCheck(board,turn);
+
+  if(available.length===0) {
+    finished=true;
+    document.getElementById("info").textContent=
+      check
+      ? "SKAKMAT! "+(turn==="blue"?"MERAH":"BIRU")+" MENANG! 🏆"
+      : "SERI! Tidak ada langkah legal (stalemate).";
+  } else {
+    document.getElementById("info").textContent=
+      check
+      ? "SKAK! Raja "+(turn==="blue"?"BIRU":"MERAH")+" sedang terancam!"
+      : "Permainan berlangsung. Silakan lanjutkan.";
+  }
+}
+
+function updateStatus() {
+  if(finished) {
+    const available=legalMoves(board,turn);
+    const check=inCheck(board,turn);
+    document.getElementById("status").textContent=
+      check
+      ? "🏆 "+(turn==="blue"?"MERAH":"BIRU")+" MENANG!"
+      : "PERMAINAN SERI!";
+  } else if(inCheck(board,turn)) {
+    document.getElementById("status").textContent=
+      "⚠️ SKAK! Giliran "+turn.toUpperCase();
+  }
+}
+
+function undo() {
+  if(!history.length) return;
+
+  const old=history.pop();
+  board=copy(old.board);
+  turn=old.turn;
+  records=old.records;
+  selected=null;
+  moves=[];
+  finished=false;
+
+  render();
+  document.getElementById("info").textContent=
+    "Langkah terakhir berhasil dibatalkan.";
+}
+
+function restart() {
+  board=initial();
+  turn="blue";
+  selected=null;
+  moves=[];
+  history=[];
+  records=[];
+  finished=false;
+
+  render();
+  document.getElementById("info").textContent=
+    "Permainan baru dimulai. Giliran pemain biru.";
+}
+
+render();
+</script>
+</body>
+</html>
